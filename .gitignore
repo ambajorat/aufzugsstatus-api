@@ -1,0 +1,24 @@
+__pycache__/
+*.pyc
+*.pyo
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.log
+.env
+.env.*
+*.bak-*
+venv/
+.venv/
+
+# Zugaenge, Sicherungskopien, Laufzeitdaten
+*.env
+*.bak
+*.bak.*
+*.p8
+*.pem
+*.key
+*.sqlite3*
+data/
+.DS_Store

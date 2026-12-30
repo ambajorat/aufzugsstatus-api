@@ -1,0 +1,8 @@
+[Unit]
+Description=Aufzugsstatus Poller (FaSta + brokenlifts)
+
+[Service]
+Type=oneshot
+User=ambajorat
+WorkingDirectory=/home/ambajorat/aufzugsstatus
+ExecStart=/home/ambajorat/aufzugsstatus/run_poller.sh

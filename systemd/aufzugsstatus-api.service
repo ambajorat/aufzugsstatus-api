@@ -1,0 +1,13 @@
+[Unit]
+Description=Aufzugsstatus REST-API
+After=network.target
+
+[Service]
+User=ambajorat
+WorkingDirectory=/home/ambajorat/aufzugsstatus
+EnvironmentFile=-/home/ambajorat/aufzugsstatus/.env
+ExecStart=/usr/bin/python3 -m uvicorn api:app --host 127.0.0.1 --port 8093
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

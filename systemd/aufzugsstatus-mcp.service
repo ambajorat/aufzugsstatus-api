@@ -1,0 +1,13 @@
+[Unit]
+Description=Aufzugsstatus MCP-Server
+After=network.target
+
+[Service]
+User=ambajorat
+WorkingDirectory=/home/ambajorat/aufzugsstatus
+EnvironmentFile=-/home/ambajorat/aufzugsstatus/.env
+ExecStart=/usr/bin/python3 mcp_server.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
