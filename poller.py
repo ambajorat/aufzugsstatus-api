@@ -35,6 +35,12 @@ def upsert_lifts(source: str, lifts: list[dict], full_snapshot: bool) -> list[di
                 "SELECT DISTINCT station_name FROM lifts "
                 "WHERE source='fasta' AND station_name IS NOT NULL")}
             lifts = [l for l in lifts if l.get("station_name") not in fasta_stations]
+        # Plötzlich gar keine Störung mehr heißt meist: Seite umgebaut.
+        if not full_snapshot and not lifts:
+            offen = con.execute("SELECT COUNT(*) n FROM lifts WHERE source=? "
+                                "AND state='INACTIVE'", (source,)).fetchone()["n"]
+            if offen >= 3:
+                raise ValueError(f"leere Liste trotz {offen} offener Störungen, nicht übernommen")
         seen_ids = set()
         for lift in lifts:
             seen_ids.add(lift["id"])
@@ -79,21 +85,26 @@ def upsert_lifts(source: str, lifts: list[dict], full_snapshot: bool) -> list[di
             )
 
         if not full_snapshot:
-            # Störungs-Feed: alles, was von dieser Quelle bekannt, INACTIVE und
-            # nicht mehr im Feed ist, gilt als wieder in Betrieb.
+            # Störungs-Feed: Was bekannt und nicht mehr gemeldet ist, gilt als in
+            # Betrieb. last_seen wird mitgeführt, sonst hält sweep_stale() jeden
+            # reparierten Aufzug nach einer Stunde für verstummt.
             rows = con.execute(
-                "SELECT id, state_explanation FROM lifts WHERE source=? AND state='INACTIVE'",
-                (source,),
-            ).fetchall()
+                "SELECT id, state FROM lifts WHERE source=?", (source,)).fetchall()
             for row in rows:
-                if row["id"] not in seen_ids:
-                    con.execute(
-                        "UPDATE lifts SET state='ACTIVE', state_explanation=NULL, "
-                        "state_since=?, last_seen=?, updated_at=? WHERE id=?",
-                        (ts, ts, ts, row["id"]),
-                    )
-                    new_events.append(_event(con, row["id"], "restored", "INACTIVE",
-                                             "ACTIVE", None, ts))
+                if row["id"] in seen_ids:
+                    continue
+                if row["state"] == "ACTIVE":
+                    con.execute("UPDATE lifts SET last_seen=?, updated_at=? WHERE id=?",
+                                (ts, ts, row["id"]))
+                    continue
+                con.execute(
+                    "UPDATE lifts SET state='ACTIVE', state_explanation='Keine Störung gemeldet', "
+                    "state_since=?, last_seen=?, updated_at=? WHERE id=?",
+                    (ts, ts, ts, row["id"]),
+                )
+                art = "restored" if row["state"] == "INACTIVE" else "changed"
+                new_events.append(_event(con, row["id"], art, row["state"],
+                                         "ACTIVE", None, ts))
     return new_events
 
 

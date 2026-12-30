@@ -33,6 +33,19 @@ def fetch_facilities(client: httpx.Client | None = None) -> list[dict]:
             client.close()
 
 
+def _datum(wert) -> str | None:
+    """Datum als TT.MM.JJJJ. Die MVG schickt mal Millisekunden, mal ISO-Text.
+
+    Unlesbares ergibt None: Ein Zusatzfeld darf nie die ganze Quelle lahmlegen.
+    """
+    try:
+        if isinstance(wert, str) and not wert.strip().isdigit():
+            return datetime.fromisoformat(wert.strip().replace("Z", "+00:00")).strftime("%d.%m.%Y")
+        return datetime.fromtimestamp(int(wert) / 1000, tz=timezone.utc).strftime("%d.%m.%Y")
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
 def parse(stations: list) -> list[dict]:
     lifts = []
     for st in stations or []:
@@ -49,11 +62,8 @@ def parse(stations: list) -> list[dict]:
             expl = None
             planned = dev.get("planned")
             if planned and planned.get("status") == "AUSSER_BETRIEB":
-                bis = planned.get("until")
-                bis_s = ""
-                if bis:
-                    bis_s = ", vsl. bis " + datetime.fromtimestamp(
-                        bis / 1000, tz=timezone.utc).strftime("%d.%m.%Y")
+                bis = _datum(planned.get("until"))
+                bis_s = f", vsl. bis {bis}" if bis else ""
                 expl = f"{planned.get('description') or 'Geplante Sperrung'}{bis_s}"
             lifts.append({
                 "id": f"mvg:{st.get('efaId')}-{ident}{suffix}",

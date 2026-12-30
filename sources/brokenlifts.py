@@ -1,14 +1,18 @@
 """Adapter für brokenlifts.org (Berlin/Brandenburg: BVG + S-Bahn, via Sozialhelden/VBB).
 
 Der frühere RSS-Feed existiert nicht mehr; die neue Seite ist server-gerendert
-und listet auf der Startseite alle AKTUELLEN Störungen mit stabilen IDs:
+und listet auf der Startseite alle Stationen mit AKTUELLEN Störungen:
 
     <a href=".../station/de:11000:900100003">S+U Alexanderplatz Bhf</a>
-    <a href=".../station/de:11000:900100003/5951">1</a>   <- defekter Aufzug 5951
+    <a href=".../station/de:11000:900100003/5951" class="... elevator-link">1</a>
+    <a href=".../station/de:11000:900100003/6745" class="... elevator-broken">2</a>
 
-Wir parsen genau diese Links. Semantik wie gehabt (Störungsliste, kein
-Vollsnapshot):
-  - Aufzug auf der Startseite  -> state = INACTIVE
+ACHTUNG: Je Station stehen dort ALLE Aufzüge, auch die laufenden. Defekt ist nur,
+was die Klasse "elevator-broken" trägt.
+
+Semantik (Störungsliste, kein Vollsnapshot):
+  - "elevator-broken"          -> state = INACTIVE
+  - ohne diese Klasse          -> state = ACTIVE
   - bekannter Aufzug, der nicht mehr gelistet ist -> state = ACTIVE
 """
 from __future__ import annotations
@@ -27,9 +31,11 @@ _STATION_RE = re.compile(
 )
 # Aufzugs-Link: /station/<stationId>/<liftId>
 _LIFT_RE = re.compile(
-    r'href="[^"]*?/station/(de:[^"/]+)/(\d+)"',
+    r'<a[^>]+href="[^"]*?/station/(de:[^"/]+)/(\d+)"[^>]*>',
     re.IGNORECASE,
 )
+# "Aktuell sind 28 von 602 Aufzügen außer Betrieb", Tags dazwischen möglich
+_ANZAHL_RE = re.compile(r"(\d+)\s*von\s*\d+\s*Aufzügen außer Betrieb")
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -56,7 +62,9 @@ def parse_page(page: str) -> list[dict]:
 
     lifts: list[dict] = []
     seen: set[str] = set()
-    for station_id, lift_num in _LIFT_RE.findall(page):
+    for treffer in _LIFT_RE.finditer(page):
+        station_id, lift_num = treffer.groups()
+        defekt = "elevator-broken" in treffer.group(0)
         source_id = f"{station_id}/{lift_num}"
         if source_id in seen:
             continue
@@ -72,7 +80,13 @@ def parse_page(page: str) -> list[dict]:
             "lat": None,
             "lon": None,
             "operator": "BVG/S-Bahn Berlin (VBB)",
-            "state": "INACTIVE",
-            "state_explanation": "Außer Betrieb (brokenlifts.org)",
+            "state": "INACTIVE" if defekt else "ACTIVE",
+            "state_explanation": "Außer Betrieb (brokenlifts.org)" if defekt else None,
         })
+
+    # Nach einem Umbau der Seite lieber laut scheitern als alles für heil halten.
+    anzahl = _ANZAHL_RE.search(re.sub(r"\s+", " ", _TAG_RE.sub("", page)))
+    gemeldet = int(anzahl.group(1)) if anzahl else None
+    if gemeldet != 0 and not any(l["state"] == "INACTIVE" for l in lifts):
+        raise ValueError(f"brokenlifts: keine Störung erkannt, Seite nennt {gemeldet}")
     return lifts

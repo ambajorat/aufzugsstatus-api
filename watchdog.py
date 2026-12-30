@@ -32,6 +32,7 @@ API = "http://127.0.0.1:8093"
 NTFY_TOPIC = os.environ.get("WATCHDOG_NTFY_TOPIC", "").strip()
 POLL_MAX_MIN = 20        # last_poll älter -> "Poller hängt"
 QUELLE_MAX_MIN = 60      # Quelle ohne frisches last_seen -> "Quelle tot"
+ERWARTET = {"fasta", "hvv", "kvb", "mvg", "vgf", "uestra", "vagn", "ssb", "bvg", "brokenlifts"}
 ERINNERUNG_STD = 6       # Fehler-Erinnerung höchstens alle X Stunden
 
 
@@ -83,6 +84,9 @@ def pruefe() -> list[str]:
         con.close()
         if not rows:
             probleme.append("Datenbank enthält keine Anlagen")
+        # Eine Quelle, die nie etwas geliefert hat, fehlt in der Tabelle ganz.
+        for fehlt in sorted(ERWARTET - {r["source"] for r in rows}):
+            probleme.append(f"Quelle {fehlt}: noch nie Daten geliefert")
         for r in rows:
             if r["n"] == 0:
                 probleme.append(f"Quelle {r['source']}: 0 Anlagen")
