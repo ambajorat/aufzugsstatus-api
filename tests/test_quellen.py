@@ -69,9 +69,19 @@ class Parser(unittest.TestCase):
         with self.assertRaises(ValueError):
             uestra.parse_page(seite.replace("1 / 53", "2 / 53"))
 
-    def test_vag_ohne_abschnitt_scheitert(self):
-        with self.assertRaises(ValueError):
-            vagn.parse_text("Fahrplan\nAktuelle Meldungen")
+    def test_vag(self):
+        def abschnitt(name, inhalt, n=1):
+            return (f'<section class="vagmiss-group flex" aria-labelledby="vagmiss-group-{name}">'
+                    f'<span aria-label="{n} Meldungen">{n}</span>{inhalt}</section>')
+        karte = ('<article class="x"><p class="b">Fürth Rathaus, <span>Aufzug außer Betrieb</span></p>'
+                 '<p>Bahnsteig &lt;&gt; Straßenebene</p><p>Letzte Aktualisierung: 16.11.2026</p></article>')
+        l, = vagn.parse_page(abschnitt("tram", "") + abschnitt("aufzug", karte))
+        self.assertEqual((l["station_name"], l["description"], l["state"]),
+                         ("Fürth Rathaus", "Bahnsteig <> Straßenebene", "INACTIVE"))
+        self.assertEqual(vagn.parse_page(abschnitt("tram", "")), [])
+        for kaputt in ("<html></html>", abschnitt("aufzug", karte, 2)):
+            with self.assertRaises(ValueError):
+                vagn.parse_page(kaputt)
 
 
 class Datenbank(unittest.TestCase):
