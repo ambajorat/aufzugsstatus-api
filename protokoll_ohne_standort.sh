@@ -23,6 +23,13 @@ python3 - "$SITE" "$DOMAIN" <<'P'
 import re, sys
 pfad, domain = sys.argv[1:]
 text = open(pfad).read()
+# Ältere Protokoll-Zeilen derselben Website schrieben sonst weiter die volle Adresse mit.
+namen = re.findall(r"^\s*server_name\s+([^;]+);", text, re.M)
+if all(domain in n for n in namen):
+    text = re.sub(r"^[ \t]*access_log\b(?!.*(?:ohne_parameter|\boff\b)).*;.*\n", "", text, flags=re.M)
+    text = re.sub(r"^[ \t]*error_log\b(?!.*\bcrit\b).*;.*\n", "", text, flags=re.M)
+else:
+    print("Hinweis: Datei enthält auch andere Websites, ältere Protokoll-Zeilen bleiben:", namen)
 if "ohne_parameter" not in text:
     zeilen = []
     for zeile in text.splitlines(keepends=True):
@@ -31,7 +38,8 @@ if "ohne_parameter" not in text:
             zeilen.append("    access_log /var/log/nginx/aufzuege.access.log ohne_parameter;\n")
             # Fehlermeldungen enthalten die ganze Adresse, deshalb nur schwere Fehler.
             zeilen.append("    error_log /var/log/nginx/aufzuege.error.log crit;\n")
-    open(pfad, "w").write("".join(zeilen))
+    text = "".join(zeilen)
+open(pfad, "w").write(text)
 P
 
 if ! nginx -t; then
@@ -52,9 +60,11 @@ sleep 3
 echo "nginx: $(grep -c ohne_parameter "$SITE") Eintrag/Einträge in $SITE"
 grep ^ExecStart "$UNIT"
 # Probe mit Koordinaten in der Nordsee: Der Aufruf muss im Protokoll stehen, die Koordinate nicht.
-curl -s -o /dev/null -w "Dienst antwortet: %{http_code}\n" "https://$DOMAIN/stations/near?lat=54.98765&lon=6.98765"
+PROBE="54.98$(shuf -i 1000-9999 -n 1)"   # jedes Mal neu, sonst zählt der letzte Lauf mit
+curl -s -o /dev/null -w "Dienst antwortet: %{http_code}\n" "https://$DOMAIN/stations/near?lat=$PROBE&lon=6.98765"
 sleep 1
 echo "Aufruf protokolliert:      $(grep -c '/stations/near' /var/log/nginx/aufzuege.access.log || true)"
-echo "Koordinate in nginx:       $(cat /var/log/nginx/*.log | grep -c '54\.98765' || true)"
-echo "Koordinate im Dienst:      $(journalctl -u aufzugsstatus-api --since '-1 min' --no-pager | grep -c '54\.98765' || true)"
+echo "Koordinate in nginx:       $(cat /var/log/nginx/*.log | grep -cF "$PROBE" || true)"
+echo "Koordinate im Dienst:      $(journalctl -u aufzugsstatus-api --since '-1 min' --no-pager | grep -cF "$PROBE" || true)"
+echo "Protokoll-Zeilen:"; grep -nE "(access|error)_log" "$SITE"
 echo "Sicherung: $SICHERUNG"
