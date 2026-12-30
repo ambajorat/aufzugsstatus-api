@@ -105,6 +105,9 @@ def upsert_lifts(source: str, lifts: list[dict], full_snapshot: bool) -> list[di
                 art = "restored" if row["state"] == "INACTIVE" else "changed"
                 new_events.append(_event(con, row["id"], art, row["state"],
                                          "ACTIVE", None, ts))
+        # Letzter gelungener Abruf, auch wenn die Störungsliste leer war.
+        con.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                    (f"quelle_ok:{source}", ts))
     return new_events
 
 

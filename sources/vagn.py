@@ -56,7 +56,9 @@ def parse_text(text: str) -> list[dict]:
             start = i + 1
             break
     if start is None:
-        return []
+        # Früher hieß das "keine Störungen". Seit dem Umbau der Seite hieß es aber:
+        # Abschnitt umbenannt, alle Störungen übersehen.
+        raise ValueError("VAG: Abschnitt der Aufzugsstörungen nicht gefunden")
 
     lifts: list[dict] = []
     station = None

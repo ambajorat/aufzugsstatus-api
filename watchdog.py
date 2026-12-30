@@ -4,9 +4,8 @@
 Läuft alle 10 Minuten per Cron und prüft drei Dinge:
   1. API erreichbar?          (GET /health)
   2. Poller aktuell?          (last_poll nicht älter als 20 Min)
-  3. Jede Quelle lebendig?    (MAX(last_seen) pro Quelle nicht älter als 60 Min
-                               und mehr als 0 Anlagen — fängt kaputte Scraper
-                               nach Website-Relaunches ab)
+  3. Jede Quelle lebendig?    (letzter gelungener Abruf nicht älter als 60 Min,
+                               fängt kaputte Scraper nach Website-Relaunches ab)
 
 Alerts gehen per ntfy an das Topic aus WATCHDOG_NTFY_TOPIC (.env).
 Anti-Spam: Ein Fehler wird beim Auftreten gemeldet, danach höchstens alle
@@ -78,25 +77,16 @@ def pruefe() -> list[str]:
     try:
         con = sqlite3.connect(DB_PATH)
         con.row_factory = sqlite3.Row
-        rows = con.execute(
-            "SELECT source, COUNT(*) n, MAX(last_seen) letzte FROM lifts GROUP BY source"
-        ).fetchall()
+        ok = {r["key"].split(":", 1)[1]: parse_ts(r["value"]) for r in con.execute(
+            "SELECT key, value FROM meta WHERE key LIKE 'quelle_ok:%'")}
         con.close()
-        if not rows:
-            probleme.append("Datenbank enthält keine Anlagen")
-        # Eine Quelle, die nie etwas geliefert hat, fehlt in der Tabelle ganz.
-        for fehlt in sorted(ERWARTET - {r["source"] for r in rows}):
-            probleme.append(f"Quelle {fehlt}: noch nie Daten geliefert")
-        for r in rows:
-            if r["n"] == 0:
-                probleme.append(f"Quelle {r['source']}: 0 Anlagen")
-                continue
-            t = parse_ts(r["letzte"])
-            if t and jetzt() - t > timedelta(minutes=QUELLE_MAX_MIN):
-                minuten = int((jetzt() - t).total_seconds() // 60)
-                probleme.append(
-                    f"Quelle {r['source']}: seit {minuten} Min keine frischen Daten "
-                    f"(Scraper kaputt? Website geändert?)")
+        for quelle in sorted(ERWARTET):
+            t = ok.get(quelle)
+            if t is None:
+                probleme.append(f"Quelle {quelle}: noch kein gelungener Abruf")
+            elif jetzt() - t > timedelta(minutes=QUELLE_MAX_MIN):
+                probleme.append(f"Quelle {quelle}: seit {t:%d.%m. %H:%M} UTC kein gelungener "
+                                f"Abruf (Seite geändert oder gesperrt?)")
     except Exception as e:
         probleme.append(f"DB nicht lesbar ({type(e).__name__}: {e})")
 

@@ -15,7 +15,7 @@ except ImportError:   # die Parser brauchen kein Netz
 
 import db
 import poller
-from sources import brokenlifts, bvg, mvg
+from sources import brokenlifts, bvg, mvg, uestra, vagn
 
 
 def lift(quelle, nr, state="INACTIVE", station="X", lage="Y"):
@@ -50,6 +50,28 @@ class Parser(unittest.TestCase):
         a = bvg.stabile_id("U Mehringdamm", "Zwischenebene <> Bahnsteig U6/U7")
         self.assertEqual(a, bvg.stabile_id("U Mehringdamm", "Zwischenebene  Bahnsteig U6/U7"))
         self.assertNotEqual(a, bvg.stabile_id("U Mehringdamm", "Straße <> Zwischenebene"))
+
+
+    def test_uestra(self):
+        def block(k, st, text):
+            return (f'<div class="panel panel-default"><a class="labelheader label" title="x">{k}</a>'
+                    f'<h3 class="panel-title">{st}</h3><div class="layerContentBox"> <div><strong>Stra&#223;e'
+                    f'</strong></div></div><div class="layerContentBox"><div><strong>Bahnsteig</strong></div>'
+                    f'<div class="n"></div> <span>stadtauswärts</span></div>'
+                    f'<div class="alert alert-warning"><li>{text}</li></div></div>')
+        seite = ('Derzeit sind <strong>1 / 53</strong> Aufzügen außer Betrieb' + block("Kr.79B", "Kröpcke", "Defekt.")
+                 + 'Es sind 1 Wartung geplant' + block("Hb.78", "Hauptbahnhof", "Wartungsarbeiten")
+                 + 'Derzeit sind <strong>1 / 114</strong> Rolltreppen außer Betrieb' + block("Ss.61", "S", "x"))
+        a, b = uestra.parse_page(seite)
+        self.assertEqual((a["id"], a["station_name"], a["state"], a["description"]),
+                         ("uestra:kr.79b", "Kröpcke", "INACTIVE", "Aufzug Kr.79B: Straße <> Bahnsteig (stadtauswärts)"))
+        self.assertEqual((b["id"], b["state"]), ("uestra:hb.78", "UNKNOWN"))
+        with self.assertRaises(ValueError):
+            uestra.parse_page(seite.replace("1 / 53", "2 / 53"))
+
+    def test_vag_ohne_abschnitt_scheitert(self):
+        with self.assertRaises(ValueError):
+            vagn.parse_text("Fahrplan\nAktuelle Meldungen")
 
 
 class Datenbank(unittest.TestCase):
