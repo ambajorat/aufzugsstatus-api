@@ -30,14 +30,10 @@ Nginx: API auf `127.0.0.1:8093`, MCP auf `127.0.0.1:8094` (Pfad `/mcp`) proxen �
 
 ## Alerts
 
-ntfy-App aufs iPhone, Topic abonnieren (z.B. `andre-aufzuege-x7k2`, was Zufälliges nehmen — ntfy-Topics sind öffentlich), dann:
-
-```bash
-curl -X POST localhost:8093/subscriptions -H 'Content-Type: application/json' \
-  -d '{"station_number": 2517, "channel": "ntfy", "target": "andre-aufzuege-x7k2"}'
-```
-
-Alternativ `"lift_id": "fasta:..."` für einen einzelnen Aufzug. Kanäle: `ntfy`, `webhook`, `email` (SMTP in `.env`).
+Abos legt die App über `/push/subscribe` an (APNs). Eine Verwaltung unter
+`/subscriptions` gibt es bewusst nicht mehr: Sie war ohne Anmeldung erreichbar.
+Ein eigenes Abo über `ntfy`, `webhook` oder `email` wird direkt in der Tabelle
+`subscriptions` auf dem Server eingetragen.
 
 ## MCP-Tools
 

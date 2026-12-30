@@ -186,44 +186,9 @@ def disruptions(limit: int = Query(200, le=1000)):
     return [_lift_out(r) for r in rows]
 
 
-class SubscriptionIn(BaseModel):
-    lift_id: str | None = None
-    station_number: int | None = None
-    channel: str  # ntfy | webhook | email
-    target: str
-    events: str = "disrupted,restored"
-
-
-@app.post("/subscriptions", status_code=201)
-def create_subscription(sub: SubscriptionIn):
-    if not sub.lift_id and sub.station_number is None:
-        raise HTTPException(422, "lift_id oder station_number angeben")
-    if sub.channel not in ("ntfy", "webhook", "email"):
-        raise HTTPException(422, "channel muss ntfy, webhook oder email sein")
-    from datetime import datetime, timezone
-    with db() as con:
-        cur = con.execute(
-            "INSERT INTO subscriptions (lift_id, station_number, channel, target, events, created_at) "
-            "VALUES (?,?,?,?,?,?)",
-            (sub.lift_id, sub.station_number, sub.channel, sub.target, sub.events,
-             datetime.now(timezone.utc).isoformat(timespec="seconds")),
-        )
-        return {"id": cur.lastrowid, **sub.model_dump()}
-
-
-@app.get("/subscriptions")
-def list_subscriptions():
-    with db() as con:
-        rows = con.execute("SELECT * FROM subscriptions ORDER BY id").fetchall()
-    return [dict(r) for r in rows]
-
-
-@app.delete("/subscriptions/{sub_id}", status_code=204)
-def delete_subscription(sub_id: int):
-    with db() as con:
-        cur = con.execute("DELETE FROM subscriptions WHERE id=?", (sub_id,))
-        if cur.rowcount == 0:
-            raise HTTPException(404, "Subscription nicht gefunden")
+# Abos laufen ausschließlich über /push/subscribe. Eine öffentliche Liste, das
+# Löschen per laufender Nummer und frei wählbare Ziele (Webhook, E-Mail) gibt es
+# bewusst nicht: Darüber wären fremde Gerätekennungen lesbar und Abos löschbar.
 
 
 @app.get("/lifts/{lift_id}/stats")
