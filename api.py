@@ -5,6 +5,7 @@ Doku:   http://127.0.0.1:8093/docs
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
@@ -12,6 +13,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from db import db, init_db
+from stations_liftstatus import feed_veraltet
 import stats
 
 app = FastAPI(
@@ -95,6 +97,35 @@ def _sbb_addiere_defekt(rows: list[dict]) -> None:
         r["defekt"] = (r.get("defekt") or 0) + cache.get(r.get("name"), 0)
 
 
+# Ab diesem Alter zählt „in Betrieb" nicht mehr als bestätigt (wie in der App).
+STATUS_MAX_MIN = 15
+
+# Aufzüge ohne aktuellen Status. Schweizer OSM-Aufzüge melden selbst nichts, für
+# sie gelten die SBB-Störungen: unklar sind sie nur, wenn dieser Feed fehlt.
+_UNKLAR_SQL = """SUM(CASE WHEN state = 'INACTIVE' THEN 0
+                          WHEN source = 'osm-ch' THEN ?
+                          WHEN state = 'ACTIVE' AND last_seen >= ? THEN 0
+                          ELSE 1 END)"""
+
+
+def _unklar_parameter() -> tuple[int, str]:
+    """Werte für die zwei Platzhalter in _UNKLAR_SQL."""
+    sbb_fehlt = 1
+    if _SBB_POLLER_DB.exists():
+        try:
+            with _sqlite3.connect(f"file:{_SBB_POLLER_DB}?mode=ro", uri=True) as pc:
+                sbb_fehlt = int(feed_veraltet(pc))
+        except _sqlite3.Error:
+            pass
+    grenze = datetime.now(timezone.utc) - timedelta(minutes=STATUS_MAX_MIN)
+    return sbb_fehlt, grenze.isoformat(timespec="seconds")
+
+
+def _unklar(lifts: int, defekt: int, unklar: int | None) -> int:
+    """Ein von der SBB gemeldeter Defekt ist nicht zugleich unklar."""
+    return max(0, min(unklar or 0, lifts - defekt))
+
+
 init_db()
 
 
@@ -160,19 +191,23 @@ def search_stations(q: str, limit: int = Query(20, le=100)):
 
     `defekt` = FaSta/brokenlifts-INACTIVE + aktive SBB-SIRI-SX-Störungen
     (Match über OSM-Node-ID, dedizierte Poller-DB nur lesend geöffnet).
+    `unklar` = Aufzüge ohne aktuellen Status.
     """
     with db() as con:
         rows = con.execute(
-            """SELECT station_name AS name, MAX(station_number) AS station_number,
+            f"""SELECT station_name AS name, MAX(station_number) AS station_number,
                       COUNT(*) AS lifts,
-                      SUM(CASE WHEN state='INACTIVE' THEN 1 ELSE 0 END) AS defekt
+                      SUM(CASE WHEN state='INACTIVE' THEN 1 ELSE 0 END) AS defekt,
+                      {_UNKLAR_SQL} AS unklar
                FROM lifts WHERE station_name LIKE ?
                GROUP BY station_name
                ORDER BY station_name LIMIT ?""",
-            (f"%{q}%", limit),
+            (*_unklar_parameter(), f"%{q}%", limit),
         ).fetchall()
     result = [dict(r) for r in rows]
     _sbb_addiere_defekt(result)
+    for r in result:
+        r["unklar"] = _unklar(r["lifts"], r["defekt"], r["unklar"])
     return result
 
 
@@ -244,6 +279,7 @@ class NearbyStation(BaseModel):
     station_number: int | None = None
     lifts: int
     defekt: int
+    unklar: int
     distance_km: float
     lat: float
     lon: float
@@ -276,12 +312,13 @@ def stations_near(
     lat_min, lat_max = lat - dlat, lat + dlat
     lon_min, lon_max = lon - dlon, lon + dlon
 
-    sql = """
+    sql = f"""
         SELECT
             COALESCE(station_name, 'Bahnhof ' || CAST(station_number AS TEXT)) AS name,
             station_number,
             COUNT(*) AS lifts,
             SUM(CASE WHEN state = 'INACTIVE' THEN 1 ELSE 0 END) AS defekt,
+            {_UNKLAR_SQL} AS unklar,
             AVG(lat) AS lat_avg,
             AVG(lon) AS lon_avg
         FROM lifts
@@ -291,7 +328,7 @@ def stations_near(
         GROUP BY station_name
     """
     with db() as con:
-        rows = con.execute(sql, (lat_min, lat_max, lon_min, lon_max)).fetchall()
+        rows = con.execute(sql, (*_unklar_parameter(), lat_min, lat_max, lon_min, lon_max)).fetchall()
 
     # Alle SBB-Nodes einmalig einsammeln, Zuordnung Bahnhof→n cachen (siehe Helper).
     _sbb_cache = _sbb_defekt_pro_station([r["name"] for r in rows])
@@ -305,6 +342,7 @@ def stations_near(
                 station_number=r["station_number"],
                 lifts=int(r["lifts"]),
                 defekt=_row_defekt,
+                unklar=_unklar(int(r["lifts"]), _row_defekt, r["unklar"]),
                 distance_km=round(d, 2),
                 lat=r["lat_avg"],
                 lon=r["lon_avg"],

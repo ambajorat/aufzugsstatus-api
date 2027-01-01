@@ -30,6 +30,7 @@ komplette Übertragung (typisch < 30 Einträge, September 2026: 5).
 """
 from __future__ import annotations
 import os, sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -38,6 +39,20 @@ DB_PATH = Path(os.environ.get("AUFZUG_DB",
                               "/home/ambajorat/aufzugsstatus/aufzugsstatus.db"))
 
 router = APIRouter()
+
+# Der Import läuft alle 5 Minuten. Danach gilt „keine Störung" nicht mehr.
+FEED_MAX_MIN = 60
+
+
+def feed_veraltet(conn: sqlite3.Connection) -> bool:
+    """True, wenn offene Störungen seit über FEED_MAX_MIN nicht bestätigt wurden.
+    Der Import frischt bei jedem Lauf alle offenen Störungen auf. Ohne offene
+    Störung lässt sich das Alter nicht erkennen, dann gilt der Feed als aktuell."""
+    letzte = conn.execute(
+        "SELECT MAX(last_seen_at) FROM ch_lift_failures WHERE active = 1").fetchone()[0]
+    grenze = (datetime.now(timezone.utc)
+              - timedelta(minutes=FEED_MAX_MIN)).isoformat(timespec="seconds")
+    return letzte is not None and letzte < grenze
 
 
 class LiftStoerung(BaseModel):
@@ -108,6 +123,10 @@ def stations_liftstatus(
                     "ORDER BY LENGTH(station_name) ASC, valid_from DESC",
                     (f"%{name}%",),
                 ).fetchall()
+        # Bekannte Störungen immer ausgeben, „keine" aber nur mit aktuellem Feed.
+        if not rows and feed_veraltet(conn):
+            raise HTTPException(status_code=503,
+                                detail="SBB-Störungsmeldungen sind nicht aktuell")
     return [_row_to_model(r) for r in rows]
 
 
